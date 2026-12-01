@@ -28,6 +28,8 @@ To change the built-in checklist text, edit `SEED` in section 2. Items keep thei
 - Every save is **fetch the latest → merge → save**. The merge goes item by item and check by check (the newest change wins for each one), so people checking off at the same moment don't overwrite each other.
 - Deletes are marked (`deletedAt`) rather than erased, so **Recover from history** can always bring items back. Restoring only adds items; it never removes anything.
 - A save goes out about 1.2 seconds after a change, and right away when the app is closed or switched away from.
+- A device that isn't connected shows a red **Not connected** bar, and one whose saves are failing shows **Not syncing**, so a phone can't quietly fall back to keeping check-offs to itself.
+- Opening the app from a helper link (`#join=…`) shows only the passcode screen. A helper who loses the connection gets the same screen back with the link already filled in (`localStorage` key `jdc.helperLink`, which holds only the Worker address).
 
 Two ways a device connects (Cloud sync dialog):
 

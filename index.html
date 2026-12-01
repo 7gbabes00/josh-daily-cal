@@ -270,6 +270,7 @@ const parseNotes = notes => (notes || []).map(String).filter(s => s.trim()).map(
 });
 const fmtTime = iso => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const SECTIONS = [];
+const HELPER_KEY = 'jdc.helperLink'; // the Worker link a helper joined with (no secrets), so a lost connection can be rejoined
 
 class Component extends DCLogic {
   state = { data: null, cfg: null, status: 'local', err: '', dlg: null, nudge: false, form: { token: '', gistId: '' }, busy: false, msg: '', copied: '', hist: null, pick: null, ver: null, open: null, tick: 0 };
@@ -296,7 +297,9 @@ class Component extends DCLogic {
       this.setState({ data: d, cfg, status: cfg ? 'syncing' : 'local' });
       if (cfg) this.sync();
       const jm = !cfg && location.hash.match(/join=([^&]+)/);
-      if (jm) this.setState(st => ({ dlg: 'cloud', form: { ...st.form, worker: decodeURIComponent(jm[1]) } }));
+      if (jm) this.setState(st => ({ dlg: 'cloud', joinOnly: true, form: { ...st.form, worker: decodeURIComponent(jm[1]) } }));
+      // A helper who joined before but lost the connection: offer the passcode screen again, with the link filled in.
+      else if (!cfg) { let hl = ''; try { hl = localStorage.getItem(HELPER_KEY) || ''; } catch (e) {} if (hl) this.setState(st => ({ joinOnly: true, form: { ...st.form, worker: hl } })); }
     };
     boot();
     this.onVis = () => {
@@ -549,6 +552,9 @@ class Component extends DCLogic {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       },
       nudge: s.nudge, dismissNudge: () => this.setState({ nudge: false }), pull: () => this.sync(),
+      // Warning bar: a device that isn't connected, or can't reach the cloud, must never look fine.
+      offline: !cfg, syncErr: !!cfg && s.status === 'error', errText: s.err,
+      joinOnly: !cfg && !!s.joinOnly, showOwner: () => this.setState({ joinOnly: false }),
       chipText: chip[0], chipColor: chip[1], chipBorder: chip[2],
       hasCfg: !!cfg, noCfg: !cfg, gistId: cfg ? cfg.gistId : '', snap,
       dlgCloud: s.dlg === 'cloud', dlgHistory: s.dlg === 'history',
@@ -565,6 +571,7 @@ class Component extends DCLogic {
         const c = { worker: w, pass: f.pass, role: 'helper' };
         const d = await this.J.sync(c, this.data);
         this.setConfig(c); this.data = d; this.J.saveLocal(d); this.J.markPulled(); this.loaded = true;
+        try { localStorage.setItem(HELPER_KEY, w); } catch (e) {}
         this.setState({ data: d, status: 'synced', err: '' });
         try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
       }),
@@ -612,6 +619,19 @@ const template = v => `<div style="min-height:100vh;background:#16181a;color:#ec
       <button data-click="${on(v.openCloud)}" style="min-height:36px;padding:0 12px;border:1px solid ${esc(v.chipBorder)};border-radius:999px;background:#1e2123;font-size:13px;color:${esc(v.chipColor)};cursor:pointer;white-space:nowrap">${esc(v.chipText)}</button>
     </div>
   </div>
+
+  ${v.offline ? `
+    <div role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#3a1f1a;border:2px solid #e2775b;border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:15px">
+      <span><b>Not connected.</b> Check-offs on this device are not being shared with anyone.</span>
+      <button data-click="${on(v.openCloud)}" style="min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#e2775b;color:#16181a;font-weight:700;cursor:pointer">Connect</button>
+    </div>
+  ` : ''}
+  ${v.syncErr ? `
+    <div role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#3a1f1a;border:2px solid #e2775b;border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:15px">
+      <span><b>Not syncing.</b> ${esc(v.errText)} Check-offs are saved on this device and will send once it reconnects.</span>
+      <button data-click="${on(v.pull)}" style="min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#e2775b;color:#16181a;font-weight:700;cursor:pointer">Try again</button>
+    </div>
+  ` : ''}
 
   ${v.nudge ? `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#2a211e;border:1px solid #4a302a;border-radius:10px;padding:10px 12px;margin-bottom:18px;font-size:14px">
@@ -886,15 +906,18 @@ ${v.dlgCloud ? `
       </div>
       ${v.noCfg ? `
         <div style="display:flex;flex-direction:column;gap:14px">
+          ${!v.joinOnly ? `
           <p style="margin:0;font-size:14px;color:#9b968d;line-height:1.5">Paste a GitHub token with the <b style="color:#ece7df">gist</b> permission. First device: <b style="color:#ece7df">Create new Gist</b>. Every other device: paste the same token and the Gist ID, then <b style="color:#ece7df">Connect</b>.</p>
           <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">GitHub token<input type="password" data-fid="form.token" value="${esc(v.form.token)}" data-input="${on(v.onToken)}" placeholder="ghp_…" autocomplete="off" style="min-height:44px;padding:0 12px;border:1px solid #2d3134;border-radius:8px;background:#16181a;font-size:15px;font-weight:400"></label>
           <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600"><span>Gist ID <span style="color:#9b968d;font-weight:400">(leave empty to create one)</span></span><input data-fid="form.gistId" value="${esc(v.form.gistId)}" data-input="${on(v.onGist)}" placeholder="e.g. 3f9a…" autocomplete="off" style="min-height:44px;padding:0 12px;border:1px solid #2d3134;border-radius:8px;background:#16181a;font-size:15px;font-weight:400"></label>
           <button data-live="primary" data-click="${on(v.primaryAction)}"${v.primaryDisabled ? ' disabled' : ''} style="min-height:48px;padding:0 18px;border:0;border-radius:8px;background:#e2775b;color:#16181a;font-weight:700;cursor:pointer">${esc(v.primaryLabel)}</button>
-          <div style="display:flex;flex-direction:column;gap:14px;border-top:1px solid #2d3134;padding-top:14px">
-            <div style="font-size:13px;font-weight:600">Helper? Join with a passcode</div>
+          ` : ''}
+          <div style="display:flex;flex-direction:column;gap:14px;${v.joinOnly ? '' : 'border-top:1px solid #2d3134;padding-top:14px'}">
+            ${v.joinOnly ? `<p style="margin:0;font-size:14px;color:#9b968d;line-height:1.5">Enter the passcode you were given, then tap <b style="color:#ece7df">Join</b>.</p>` : `<div style="font-size:13px;font-weight:600">Helper? Join with a passcode</div>`}
             <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Share link<input data-fid="form.worker" value="${esc(v.form.worker)}" data-input="${on(v.onWorker)}" placeholder="https://….workers.dev" autocomplete="off" style="min-height:44px;padding:0 12px;border:1px solid #2d3134;border-radius:8px;background:#16181a;font-size:15px;font-weight:400"></label>
             <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Passcode<input type="password" data-fid="form.pass" value="${esc(v.form.pass)}" data-input="${on(v.onPass)}" autocomplete="off" style="min-height:44px;padding:0 12px;border:1px solid #2d3134;border-radius:8px;background:#16181a;font-size:15px;font-weight:400"></label>
             <button data-live="join" data-click="${on(v.joinAction)}"${v.joinDisabled ? ' disabled' : ''} style="min-height:48px;padding:0 18px;border:1px solid #e2775b;border-radius:8px;background:none;color:#e2775b;font-weight:700;cursor:pointer">${esc(v.joinLabel)}</button>
+            ${v.joinOnly ? `<button data-click="${on(v.showOwner)}" style="align-self:center;min-height:40px;padding:0 10px;border:0;background:none;color:#9b968d;font-size:13px;text-decoration:underline;cursor:pointer">Owner? Use a GitHub token instead</button>` : ''}
           </div>
         </div>
       ` : ''}
